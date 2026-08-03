@@ -71,7 +71,7 @@
       border: none;
       background: transparent;
       font-weight: 600;
-      font-size: 1rem;
+      font-size: 0.95rem;
       color: var(--text-muted);
       cursor: pointer;
       transition: all 0.2s;
@@ -241,29 +241,35 @@
     }
 
     .btn {
-      padding: 12px 24px;
+      padding: 10px 18px;
       border-radius: 6px;
-      font-size: 0.95rem;
+      font-size: 0.9rem;
       font-weight: 600;
       cursor: pointer;
       border: none;
     }
 
+    .btn-sm {
+      padding: 6px 12px;
+      font-size: 0.8rem;
+    }
+
     .btn-primary { background: var(--primary); color: white; }
     .btn-success { background: var(--success); color: white; }
     .btn-secondary { background: #e2e8f0; color: var(--text-dark); }
+    .btn-danger { background: var(--danger); color: white; }
 
     .emp-table {
       width: 100%;
       border-collapse: collapse;
-      margin-top: 20px;
+      margin-top: 16px;
     }
 
     .emp-table th, .emp-table td {
       padding: 10px;
       border: 1px solid var(--border-color);
       text-align: left;
-      font-size: 0.9rem;
+      font-size: 0.88rem;
     }
 
     .emp-table th {
@@ -271,7 +277,16 @@
       color: var(--text-muted);
     }
 
-    /* Print Target Container - Visible in Normal Flow when rendering */
+    .search-bar-container {
+      display: flex;
+      gap: 12px;
+      margin-bottom: 20px;
+      background: #f8fafc;
+      padding: 16px;
+      border-radius: 8px;
+      border: 1px solid var(--border-color);
+    }
+
     #printablePayslip {
       display: none;
       width: 700px;
@@ -281,6 +296,8 @@
       border: 1px solid #cbd5e1;
       font-family: Arial, sans-serif;
       color: #1e293b;
+      position: relative;
+      overflow: hidden;
     }
   </style>
 </head>
@@ -296,9 +313,11 @@
 
     <nav class="nav-tabs">
       <button class="tab-btn active" onclick="switchTab('payslipPanel', this)">Generate Payslip</button>
+      <button class="tab-btn" onclick="switchTab('historyPanel', this)">Payslip History</button>
       <button class="tab-btn" onclick="switchTab('regPanel', this)">Register Employee</button>
     </nav>
 
+    <!-- GENERATE PAYSLIP PANEL -->
     <main id="payslipPanel" class="tab-content active">
       <h2 class="section-title">Employee & Pay Details</h2>
       <div class="grid-2">
@@ -363,10 +382,44 @@
 
       <div class="actions">
         <button class="btn btn-secondary" onclick="resetForm()">Clear / Reset</button>
-        <button class="btn btn-primary" onclick="downloadPDF()">Download PDF Payslip</button>
+        <button class="btn btn-primary" onclick="generateAndDownloadPDF()">Download PDF Payslip</button>
       </div>
     </main>
 
+    <!-- PAYSLIP HISTORY PANEL -->
+    <section id="historyPanel" class="tab-content">
+      <h2 class="section-title">Payslip Generation History</h2>
+      
+      <div class="search-bar-container">
+        <div class="form-group" style="flex: 1;">
+          <label>Filter by Date Generated</label>
+          <input type="date" id="historyDateFilter" onchange="renderHistoryTable()">
+        </div>
+        <div class="form-group" style="flex: 2;">
+          <label>Search Employee / ID / Period</label>
+          <input type="text" id="historyTextFilter" placeholder="Search by ID, Name or Pay Period..." oninput="renderHistoryTable()">
+        </div>
+        <div style="display: flex; align-items: flex-end;">
+          <button class="btn btn-secondary" onclick="resetHistoryFilters()">Reset Search</button>
+        </div>
+      </div>
+
+      <table class="emp-table">
+        <thead>
+          <tr>
+            <th>Generated Date</th>
+            <th>Emp ID</th>
+            <th>Name</th>
+            <th>Pay Period</th>
+            <th>Net Salary</th>
+            <th style="text-align: center;">Actions</th>
+          </tr>
+        </thead>
+        <tbody id="historyTableBody"></tbody>
+      </table>
+    </section>
+
+    <!-- REGISTER EMPLOYEE PANEL -->
     <section id="regPanel" class="tab-content">
       <h2 class="section-title">Register New Employee</h2>
       <form id="regForm" onsubmit="registerEmployee(event)">
@@ -417,12 +470,14 @@
       </table>
     </section>
 
-    <!-- Dedicated Printable Target Area -->
+    <!-- Printable Target Container -->
     <div id="printablePayslip"></div>
   </div>
 
   <script>
     let registeredEmployees = [];
+    let payslipHistory = [];
+
     let earningsData = [
       { name: 'Basic Salary', amount: 0 },
       { name: 'House Allowance', amount: 0 },
@@ -440,35 +495,97 @@
     window.addEventListener('DOMContentLoaded', () => {
       loadRegisteredEmployees();
       loadSavedPayslipState();
+      loadHistory();
       renderEarnings();
       renderDeductions();
       recalculate();
     });
 
-    // CORS-Safe Guaranteed PDF Generator
-    async function downloadPDF() {
-      const empId = document.getElementById('empId').value || 'N/A';
-      const empName = document.getElementById('empName').value || 'Employee';
-      const empDept = document.getElementById('empDept').value || 'N/A';
-      const empPhone = document.getElementById('empPhone').value || 'N/A';
-      const empEmail = document.getElementById('empEmail').value || 'N/A';
-      const payPeriod = document.getElementById('payPeriod').value || 'N/A';
+    // Converts image file to Base64 URI to avoid CORS restrictions in html2canvas
+    function getBase64Image(url) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'Anonymous';
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = img.width;
+          canvas.height = img.height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0);
+          resolve(canvas.toDataURL('image/jpeg'));
+        };
+        img.onerror = () => {
+          resolve('BTI_logo.jpeg');
+        };
+        img.src = url;
+      });
+    }
 
-      const gross = earningsData.reduce((sum, item) => sum + (parseFloat(item.amount) || 0), 0);
-      const deductions = deductionsData.reduce((sum, item) => sum + (parseFloat(item.amount) || 0), 0);
-      const allowances = earningsData
-        .filter(item => item.name.toLowerCase() !== 'basic salary')
-        .reduce((sum, item) => sum + (parseFloat(item.amount) || 0), 0);
-      const net = gross - deductions;
+    function formatDateIso(dateObj) {
+      const year = dateObj.getFullYear();
+      const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+      const day = String(dateObj.getDate()).padStart(2, '0');
+      return `${year}-${month}-${day}`;
+    }
 
-      let earningsRows = earningsData.map(e => `
+    async function generateAndDownloadPDF(historyRecord = null) {
+      let data = historyRecord;
+
+      if (!data) {
+        const empId = document.getElementById('empId').value || 'N/A';
+        const empName = document.getElementById('empName').value || 'Employee';
+        const empDept = document.getElementById('empDept').value || 'N/A';
+        const empPhone = document.getElementById('empPhone').value || 'N/A';
+        const empEmail = document.getElementById('empEmail').value || 'N/A';
+        const payPeriod = document.getElementById('payPeriod').value || 'N/A';
+
+        const gross = earningsData.reduce((sum, item) => sum + (parseFloat(item.amount) || 0), 0);
+        const deductions = deductionsData.reduce((sum, item) => sum + (parseFloat(item.amount) || 0), 0);
+        const allowances = earningsData
+          .filter(item => item.name.toLowerCase() !== 'basic salary')
+          .reduce((sum, item) => sum + (parseFloat(item.amount) || 0), 0);
+        const net = gross - deductions;
+
+        const now = new Date();
+        data = {
+          id: 'PS-' + Date.now(),
+          timestamp: now.toISOString(),
+          formattedDate: formatDateIso(now),
+          formattedTime: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          empId,
+          empName,
+          empDept,
+          empPhone,
+          empEmail,
+          payPeriod,
+          earningsData: [...earningsData],
+          deductionsData: [...deductionsData],
+          gross,
+          allowances,
+          deductions,
+          net
+        };
+
+        payslipHistory.unshift(data);
+        localStorage.setItem('tilapia_payslip_history', JSON.stringify(payslipHistory));
+        renderHistoryTable();
+      }
+
+      await renderPDFFromData(data);
+    }
+
+    async function renderPDFFromData(data) {
+      // Pre-load logo to Base64 to bypass CORS issues
+      const logoBase64 = await getBase64Image('BTI_logo.jpeg');
+
+      let earningsRows = data.earningsData.map(e => `
         <tr>
           <td style="padding: 6px 10px; border-bottom: 1px solid #cbd5e1; font-size: 13px;">${e.name || '-'}</td>
           <td style="padding: 6px 10px; border-bottom: 1px solid #cbd5e1; text-align: right; font-size: 13px; font-weight: bold;">KSh ${(parseFloat(e.amount) || 0).toFixed(2)}</td>
         </tr>
       `).join('');
 
-      let deductionsRows = deductionsData.map(d => `
+      let deductionsRows = data.deductionsData.map(d => `
         <tr>
           <td style="padding: 6px 10px; border-bottom: 1px solid #cbd5e1; font-size: 13px;">${d.name || '-'}</td>
           <td style="padding: 6px 10px; border-bottom: 1px solid #cbd5e1; text-align: right; font-size: 13px; font-weight: bold; color: #dc2626;">KSh ${(parseFloat(d.amount) || 0).toFixed(2)}</td>
@@ -479,86 +596,98 @@
       target.style.display = 'block';
 
       target.innerHTML = `
-        <div style="border-bottom: 2px solid #1e3a8a; padding-bottom: 12px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center;">
-          <div>
-            <h1 style="color: #1e3a8a; font-size: 22px; margin: 0; font-weight: bold;">BAMBURI TILAPIA HOTEL</h1>
-            <p style="margin: 3px 0 0 0; color: #64748b; font-size: 12px; font-weight: bold;">OFFICIAL SALARY PAYSLIP</p>
-          </div>
-          <div style="background: #eff6ff; color: #1e3a8a; padding: 6px 12px; border-radius: 4px; font-weight: bold; font-size: 13px; border: 1px solid #bfdbfe;">
-            ${payPeriod}
-          </div>
+        <!-- Background Watermark Logo -->
+        <div style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%) rotate(-15deg); opacity: 0.08; pointer-events: none; z-index: 0; text-align: center; width: 100%;">
+          <img src="${logoBase64}" style="width: 380px; height: auto;" alt="Watermark Logo">
         </div>
 
-        <div style="margin-bottom: 16px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 12px;">
-          <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
-            <tr>
-              <td style="padding: 4px 0; width: 50%;"><strong>Employee ID:</strong> <span style="color: #1e3a8a; font-weight: bold;">${empId}</span></td>
-              <td style="padding: 4px 0; width: 50%;"><strong>Department:</strong> ${empDept}</td>
-            </tr>
-            <tr>
-              <td style="padding: 4px 0;"><strong>Employee Name:</strong> ${empName}</td>
-              <td style="padding: 4px 0;"><strong>Phone:</strong> ${empPhone}</td>
-            </tr>
-            <tr>
-              <td style="padding: 4px 0;" colspan="2"><strong>Email:</strong> ${empEmail}</td>
-            </tr>
-          </table>
-        </div>
+        <div style="position: relative; z-index: 1;">
+          <div style="border-bottom: 2px solid #1e3a8a; padding-bottom: 12px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center;">
+            <div style="display: flex; align-items: center; gap: 14px;">
+              <!-- Header Logo -->
+              <img src="${logoBase64}" style="width: 65px; height: 65px; object-fit: contain; border-radius: 6px;" alt="BTI Logo">
+              <div>
+                <h1 style="color: #1e3a8a; font-size: 22px; margin: 0; font-weight: bold;">BAMBURI TILAPIA HOTEL</h1>
+                <p style="margin: 3px 0 0 0; color: #64748b; font-size: 12px; font-weight: bold;">OFFICIAL SALARY PAYSLIP</p>
+              </div>
+            </div>
+            <div style="background: #eff6ff; color: #1e3a8a; padding: 6px 12px; border-radius: 4px; font-weight: bold; font-size: 13px; border: 1px solid #bfdbfe;">
+              ${data.payPeriod}
+            </div>
+          </div>
 
-        <div style="display: flex; gap: 16px; margin-bottom: 16px;">
-          <div style="flex: 1; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; background: #ffffff;">
-            <div style="background: #1e3a8a; color: #ffffff; padding: 8px 10px; font-weight: bold; font-size: 13px;">EARNINGS DETAILS</div>
-            <table style="width: 100%; border-collapse: collapse;">
-              <tbody>${earningsRows}</tbody>
+          <div style="margin-bottom: 16px; background: rgba(248, 250, 252, 0.85); border: 1px solid #cbd5e1; border-radius: 6px; padding: 12px;">
+            <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+              <tr>
+                <td style="padding: 4px 0; width: 50%;"><strong>Employee ID:</strong> <span style="color: #1e3a8a; font-weight: bold;">${data.empId}</span></td>
+                <td style="padding: 4px 0; width: 50%;"><strong>Department:</strong> ${data.empDept}</td>
+              </tr>
+              <tr>
+                <td style="padding: 4px 0;"><strong>Employee Name:</strong> ${data.empName}</td>
+                <td style="padding: 4px 0;"><strong>Phone:</strong> ${data.empPhone}</td>
+              </tr>
+              <tr>
+                <td style="padding: 4px 0;"><strong>Email:</strong> ${data.empEmail}</td>
+                <td style="padding: 4px 0;"><strong>Generated Date:</strong> ${data.formattedDate}</td>
+              </tr>
             </table>
           </div>
 
-          <div style="flex: 1; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; background: #ffffff;">
-            <div style="background: #1e3a8a; color: #ffffff; padding: 8px 10px; font-weight: bold; font-size: 13px;">DEDUCTIONS DETAILS</div>
-            <table style="width: 100%; border-collapse: collapse;">
-              <tbody>${deductionsRows}</tbody>
+          <div style="display: flex; gap: 16px; margin-bottom: 16px;">
+            <div style="flex: 1; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; background: rgba(255, 255, 255, 0.9);">
+              <div style="background: #1e3a8a; color: #ffffff; padding: 8px 10px; font-weight: bold; font-size: 13px;">EARNINGS DETAILS</div>
+              <table style="width: 100%; border-collapse: collapse;">
+                <tbody>${earningsRows}</tbody>
+              </table>
+            </div>
+
+            <div style="flex: 1; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; background: rgba(255, 255, 255, 0.9);">
+              <div style="background: #1e3a8a; color: #ffffff; padding: 8px 10px; font-weight: bold; font-size: 13px;">DEDUCTIONS DETAILS</div>
+              <table style="width: 100%; border-collapse: collapse;">
+                <tbody>${deductionsRows}</tbody>
+              </table>
+            </div>
+          </div>
+
+          <div style="background: rgba(241, 245, 249, 0.85); border: 1px solid #cbd5e1; border-radius: 6px; padding: 12px 16px; margin-bottom: 16px;">
+            <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
+              <tr>
+                <td style="padding: 3px 0; font-weight: 600;">Gross Salary:</td>
+                <td style="padding: 3px 0; text-align: right; font-weight: bold;">KSh ${data.gross.toFixed(2)}</td>
+              </tr>
+              <tr>
+                <td style="padding: 3px 0; font-weight: 600;">Total Allowances:</td>
+                <td style="padding: 3px 0; text-align: right; font-weight: bold; color: #2563eb;">+ KSh ${data.allowances.toFixed(2)}</td>
+              </tr>
+              <tr>
+                <td style="padding: 3px 0; font-weight: 600;">Total Deductions:</td>
+                <td style="padding: 3px 0; text-align: right; font-weight: bold; color: #dc2626;">- KSh ${data.deductions.toFixed(2)}</td>
+              </tr>
+              <tr style="border-top: 1px solid #cbd5e1;">
+                <td style="padding: 8px 0 0 0; font-weight: bold; font-size: 15px; color: #1e3a8a;">NET SALARY:</td>
+                <td style="padding: 8px 0 0 0; text-align: right; font-weight: bold; font-size: 16px; color: #16a34a;">KSh ${data.net.toFixed(2)}</td>
+              </tr>
             </table>
           </div>
-        </div>
 
-        <div style="background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 6px; padding: 12px 16px; margin-bottom: 16px;">
-          <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
-            <tr>
-              <td style="padding: 3px 0; font-weight: 600;">Gross Salary:</td>
-              <td style="padding: 3px 0; text-align: right; font-weight: bold;">KSh ${gross.toFixed(2)}</td>
-            </tr>
-            <tr>
-              <td style="padding: 3px 0; font-weight: 600;">Total Allowances:</td>
-              <td style="padding: 3px 0; text-align: right; font-weight: bold; color: #2563eb;">+ KSh ${allowances.toFixed(2)}</td>
-            </tr>
-            <tr>
-              <td style="padding: 3px 0; font-weight: 600;">Total Deductions:</td>
-              <td style="padding: 3px 0; text-align: right; font-weight: bold; color: #dc2626;">- KSh ${deductions.toFixed(2)}</td>
-            </tr>
-            <tr style="border-top: 1px solid #cbd5e1;">
-              <td style="padding: 8px 0 0 0; font-weight: bold; font-size: 15px; color: #1e3a8a;">NET SALARY:</td>
-              <td style="padding: 8px 0 0 0; text-align: right; font-weight: bold; font-size: 16px; color: #16a34a;">KSh ${net.toFixed(2)}</td>
-            </tr>
-          </table>
-        </div>
-
-        <div style="background: #eff6ff; border: 1px dashed #bfdbfe; border-radius: 6px; padding: 10px; margin-bottom: 30px; text-align: center; font-size: 12px; color: #1e3a8a;">
-          <strong>Inquiries & Support:</strong> Contact Hotel Management via Phone: <b>+254 703 704 702</b> or Email: <b>bamburitilapiafish@gmail.com</b>
-        </div>
-
-        <div style="display: flex; justify-content: space-between; font-size: 12px; color: #64748b;">
-          <div>
-            <p style="margin: 0;">____________________________________</p>
-            <p style="margin-top: 4px; font-weight: bold;">Authorized Signature & Stamp</p>
+          <div style="background: rgba(239, 246, 255, 0.9); border: 1px dashed #bfdbfe; border-radius: 6px; padding: 10px; margin-bottom: 30px; text-align: center; font-size: 12px; color: #1e3a8a;">
+            <strong>Inquiries & Support:</strong> Contact Hotel Management via Phone: <b>+254 703 704 702</b> or Email: <b>bamburitilapiafish@gmail.com</b>
           </div>
-          <div style="text-align: right;">
-            <p style="margin: 0;">____________________________________</p>
-            <p style="margin-top: 4px; font-weight: bold;">Employee Signature</p>
+
+          <div style="display: flex; justify-content: space-between; font-size: 12px; color: #64748b;">
+            <div>
+              <p style="margin: 0;">____________________________________</p>
+              <p style="margin-top: 4px; font-weight: bold;">Authorized Signature & Stamp</p>
+            </div>
+            <div style="text-align: right;">
+              <p style="margin: 0;">____________________________________</p>
+              <p style="margin-top: 4px; font-weight: bold;">Employee Signature</p>
+            </div>
           </div>
         </div>
       `;
 
-      const filename = `${empId}_${empName.replace(/\s+/g, '_')}_Payslip.pdf`;
+      const filename = `${data.empId}_${data.empName.replace(/\s+/g, '_')}_Payslip.pdf`;
 
       const opt = {
         margin:       [8, 8, 8, 8],
@@ -575,6 +704,81 @@
       } finally {
         target.style.display = 'none';
       }
+    }
+
+    function loadHistory() {
+      const saved = localStorage.getItem('tilapia_payslip_history');
+      if (saved) {
+        try { payslipHistory = JSON.parse(saved); } catch (e) {}
+      }
+      renderHistoryTable();
+    }
+
+    function renderHistoryTable() {
+      const tbody = document.getElementById('historyTableBody');
+      const dateFilter = document.getElementById('historyDateFilter').value;
+      const textFilter = document.getElementById('historyTextFilter').value.toLowerCase().trim();
+
+      tbody.innerHTML = '';
+
+      let filtered = payslipHistory.filter(item => {
+        let matchDate = true;
+        let matchText = true;
+
+        if (dateFilter) {
+          matchDate = item.formattedDate === dateFilter;
+        }
+
+        if (textFilter) {
+          matchText = item.empId.toLowerCase().includes(textFilter) ||
+                      item.empName.toLowerCase().includes(textFilter) ||
+                      item.payPeriod.toLowerCase().includes(textFilter);
+        }
+
+        return matchDate && matchText;
+      });
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:#94a3b8; padding:20px;">No historical payslip records found matching your query.</td></tr>`;
+        return;
+      }
+
+      filtered.forEach(item => {
+        const row = document.createElement('tr');
+        row.innerHTML = `
+          <td><b>${item.formattedDate}</b> <span style="font-size:0.75rem; color:#64748b;">(${item.formattedTime || ''})</span></td>
+          <td><b>${item.empId}</b></td>
+          <td>${item.empName}</td>
+          <td>${item.payPeriod}</td>
+          <td style="color:#16a34a; font-weight:bold;">KSh ${item.net.toFixed(2)}</td>
+          <td style="text-align: center;">
+            <button class="btn btn-sm btn-primary" onclick='redownloadPayslip("${item.id}")'>Redownload PDF</button>
+            <button class="btn btn-sm btn-danger" onclick='deleteHistoryItem("${item.id}")'>Delete</button>
+          </td>
+        `;
+        tbody.appendChild(row);
+      });
+    }
+
+    function redownloadPayslip(id) {
+      const record = payslipHistory.find(item => item.id === id);
+      if (record) {
+        generateAndDownloadPDF(record);
+      }
+    }
+
+    function deleteHistoryItem(id) {
+      if (confirm('Delete this historical payslip record?')) {
+        payslipHistory = payslipHistory.filter(item => item.id !== id);
+        localStorage.setItem('tilapia_payslip_history', JSON.stringify(payslipHistory));
+        renderHistoryTable();
+      }
+    }
+
+    function resetHistoryFilters() {
+      document.getElementById('historyDateFilter').value = '';
+      document.getElementById('historyTextFilter').value = '';
+      renderHistoryTable();
     }
 
     function switchTab(tabId, btn) {
